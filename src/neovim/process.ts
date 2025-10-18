@@ -836,8 +836,17 @@ export default class NeovimProcess {
                 attrs['special'] !== undefined;
             if ((hiName === 'Normal' || uiName === 'Normal') && id !== 0 && hasExplicitColor) {
                 const normalHighlight = this.cloneHighlight(this.highlights.get(id));
-                this.updateDefaultHighlight(normalHighlight, false, infoCopy);
-                debugLog('hl_attr_define_normal_default', { sourceId: id, attrs, info: infoCopy });
+                if (normalHighlight && normalHighlight.reverse !== true) {
+                    this.updateDefaultHighlight(normalHighlight, false, infoCopy);
+                    debugLog('hl_attr_define_normal_default', { sourceId: id, attrs, info: infoCopy });
+                } else {
+                    debugLog('hl_attr_define_normal_default_skip', {
+                        sourceId: id,
+                        reason: normalHighlight ? 'reverse' : 'missing',
+                        attrs,
+                        info: infoCopy,
+                    });
+                }
             }
         }
         if (id === 0) {
