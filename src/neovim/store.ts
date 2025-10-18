@@ -30,6 +30,7 @@ export interface FontAttributes {
     italic: boolean;
     underline: boolean;
     undercurl: boolean;
+    strikethrough: boolean;
     draw_width: number;
     draw_height: number;
     width: number;
@@ -102,6 +103,7 @@ export default class NeovimStore extends EventEmitter {
             italic: false,
             underline: false,
             undercurl: false,
+            strikethrough: false,
             draw_width: 1,
             draw_height: 1,
             width: 1,
@@ -161,8 +163,9 @@ export default class NeovimStore extends EventEmitter {
                 const hl = action.highlight;
                 this.font_attr.bold = hl.bold;
                 this.font_attr.italic = hl.italic;
-                this.font_attr.underline = hl.underline;
-                this.font_attr.undercurl = hl.undercurl;
+            this.font_attr.underline = hl.underline;
+            this.font_attr.undercurl = hl.undercurl;
+            this.font_attr.strikethrough = hl.strikethrough;
                 if (hl.reverse === true) {
                     this.font_attr.fg = colorString(hl.background, this.bg_color);
                     this.font_attr.bg = colorString(hl.foreground, this.fg_color);
@@ -193,8 +196,19 @@ export default class NeovimStore extends EventEmitter {
                 this.emit('cursor');
                 break;
             }
+            case Kind.GridLine: {
+                this.emit('grid-line', {
+                    line: action.line,
+                    col: action.col,
+                    cells: action.cells || [],
+                });
+                break;
+            }
             case Kind.ScrollScreen: {
-                this.emit('screen-scrolled', action.cols);
+                this.emit('screen-scrolled', {
+                    rows: action.rows || 0,
+                    cols: action.cols || 0,
+                });
                 break;
             }
             case Kind.SetScrollRegion: {
@@ -235,6 +249,10 @@ export default class NeovimStore extends EventEmitter {
             case Kind.Mode: {
                 this.mode = action.mode;
                 this.emit('mode', this.mode);
+                break;
+            }
+            case Kind.OptionSet: {
+                this.emit('option-set', { name: action.option, value: action.value });
                 break;
             }
             case Kind.BusyStart: {

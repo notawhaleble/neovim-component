@@ -41,39 +41,67 @@
   </body>
 
   <script>
-    const remote = require('electron').remote;
-    const editor = document.getElementById('neovim').editor;
-    const mdviewer = document.getElementById('mdviewer');
-
-    editor.on('error', function(err){ alert(err.message); });
-
-    // Note: Callback on Neovim process attached
-    editor.on('process-attached', function() {
-      if (remote.process.argv.length > 2) {
-        editor.setArgv(remote.process.argv.slice(2)); // It is better to use 'argv' property.
+    const resolveRemote = () => {
+      try {
+        return require('@electron/remote');
+      } catch (err) {
+        try {
+          return require('electron').remote;
+        } catch (e) {
+          return null;
+        }
       }
-      const c = editor.getClient();
+    };
+    const remote = resolveRemote();
 
-      // Note:
-      // Send commands from JavaScript.
-      // Of course you can execute these commands in Vim plugin.
-      c.command('setf markdown');
-      c.command('autocmd TextChanged,TextChangedI * if &ft ==# "markdown" | call rpcnotify(0, "markdown-viewer:text-update", join(getline(1, "$"), "\\n")) | endif');
-      c.command('autocmd FileType markdown call rpcnotify(0, "markdown-viewer:text-update", join(getline(1, "$"), "\\n"))');
+    function setupEditor() {
+      const neovimElement = document.getElementById('neovim');
+    const mdviewer = document.getElementById('mdviewer');
+      if (!neovimElement || !neovimElement.editor) {
+        requestAnimationFrame(setupEditor);
+        return;
+      }
+      const editor = neovimElement.editor;
 
-      // Note:
-      // Subscribe notification sent by rpcnotify() from Neovim process
-      c.subscribe('markdown-viewer:text-update');
-      c.on('notification', function(method, args) {
-        if (method === 'markdown-viewer:text-update' &&
-          args.length > 0 &&
-          typeof args[0] === 'string') {
-          mdviewer.contents = args[0];
+      editor.on('error', function(err){ alert(err.message); });
+
+      // Note: Callback on Neovim process attached
+      editor.on('process-attached', function() {
+        const argvSource = remote?.process?.argv || process.argv;
+        if (argvSource && argvSource.length > 2) {
+          editor.setArgv(argvSource.slice(2)); // It is better to use 'argv' property.
+        }
+        const c = editor.getClient();
+
+        // Send commands from JavaScript.
+        c.command('setf markdown');
+        c.command('autocmd TextChanged,TextChangedI * if &ft ==# "markdown" | call rpcnotify(0, "markdown-viewer:text-update", join(getline(1, "$"), "\\n")) | endif');
+        c.command('autocmd FileType markdown call rpcnotify(0, "markdown-viewer:text-update", join(getline(1, "$"), "\\n"))');
+
+        // Subscribe notification sent by rpcnotify() from Neovim process
+        c.subscribe('markdown-viewer:text-update');
+        c.on('notification', function(method, args) {
+            if (method === 'markdown-viewer:text-update' &&
+              args.length > 0 &&
+              typeof args[0] === 'string') {
+              mdviewer.contents = args[0];
+            }
+        });
+        editor.focus();
+        const input = editor?.dom?.input || editor?.shadowRoot?.getElementById('input');
+        input?.focus?.();
+      });
+      editor.on('quit', function() {
+        if (remote?.app?.quit) {
+          remote.app.quit();
         }
       });
-    });
-    editor.on('quit', function() {
-      remote.app.quit();
-    });
+    }
+
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      setupEditor();
+    } else {
+      document.addEventListener('DOMContentLoaded', setupEditor);
+    }
   </script>
 </html>

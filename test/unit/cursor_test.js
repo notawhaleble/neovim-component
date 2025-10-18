@@ -16,7 +16,11 @@ describe('Cursor', () => {
         store.cursor_draw_delay = 0;
         store.cursor_blink_interval = 100;
         /* global cursor */
-        global.cursor = new Cursor(store, dom.screen.getContext('2d'));
+        const ctx = dom.screen.getContext('2d');
+        const sampler = {
+            getImageData: (x, y, width, height) => ctx.getImageData(x, y, width, height),
+        };
+        global.cursor = new Cursor(store, sampler);
     });
 
     afterEach(() => {
@@ -150,4 +154,3 @@ describe('Cursor', () => {
         });
     });
 });
-

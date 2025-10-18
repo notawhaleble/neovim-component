@@ -284,12 +284,20 @@ export default class NeovimInput {
         this.ime_running = false;
 
         this.element = this.store.dom.input as HTMLInputElement;
+        log.debug('NeovimInput element', this.element?.tagName, this.element?.id);
+        this.element.value = '';
+        this.element.autocapitalize = 'off';
+        this.element.setAttribute('autocorrect', 'off');
+        this.element.style.color = 'transparent';
+        this.element.style.backgroundColor = 'transparent';
+        this.element.style.width = '1px';
         this.element.addEventListener('compositionstart', this.startComposition.bind(this));
         this.element.addEventListener('compositionend', this.endComposition.bind(this));
         this.element.addEventListener('keydown', this.onInputNonText.bind(this));
         this.element.addEventListener('input', this.onInputText.bind(this));
         this.element.addEventListener('blur', this.onBlur.bind(this));
         this.element.addEventListener('focus', this.onFocus.bind(this));
+        log.debug('NeovimInput listeners attached');
         this.store.on('cursor', this.updateElementPos.bind(this));
         this.store.on('font-size-changed', this.updateFontSize.bind(this));
 
@@ -374,6 +382,16 @@ export default class NeovimInput {
         }
 
         if (NeovimInput.shouldIgnoreOnKeydown(event)) {
+            if (
+                event.repeat &&
+                !event.ctrlKey &&
+                !event.altKey &&
+                !event.metaKey &&
+                event.key &&
+                event.key.length === 1
+            ) {
+                this.inputToNeovim(event.key, event);
+            }
             return;
         }
 
@@ -438,6 +456,7 @@ export default class NeovimInput {
     }
 
     inputToNeovim(input: string, event: Event) {
+        log.debug('dispatch input', input);
         this.store.dispatcher.dispatch(inputToNeovim(input));
 
         log.debug('Input to neovim:', JSON.stringify(input));

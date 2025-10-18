@@ -98,7 +98,7 @@ a proof of concept.
 
 `<neovim-editor>` has an `editor` property to access the internal APIs of the component.
 
-- `editor.screen` is a view of the component (using canvas).  It receives user input and dispatches
+- `editor.screen` is a view of the component (rendered via Canvas 2D or WebGL, depending on configuration). It receives user input and dispatches
   input actions to the data store.
 - `editor.process` is a process handler to interact with the backing Neovim process via msgpack-rpc
   APIs.  You can call Neovim's APIs via the Neovim client (`editor.getClient()` helper).
@@ -126,6 +126,9 @@ You can customize `<neovim-editor>` with the following properties:
 | `cursor-draw-delay` | Delay in millisec before drawing cursor.   | `10`          |
 | `no-blink-cursor`   | Blink cursor or not.                       | `false`       |
 | `window-title`      | Specify first window title.                | `"Neovim"`    |
+| `renderer`          | Rendering backend: `"canvas2d"` or `"webgl"`.| `"canvas2d"` |
+
+Set `renderer="webgl"` to opt into the GPU-backed glyph atlas renderer. The default `"canvas2d"` path matches the historical behaviour.
 
 
 ## `<neovim-editor>` APIs
@@ -309,7 +312,7 @@ editor.focus();
 environment variable:
 
 - `NODE_ENV=debug` will log everything.
-- `NODE_ENV=production` ignores all logs except for warnings and errors.
+- `NODE_ENV=production` only logs errors.
 - Setting `NODE_ENV` to empty string or some other value enables logging for info, warnings, and errors.
 
 

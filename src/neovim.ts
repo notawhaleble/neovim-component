@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import Process from './neovim/process';
-import Screen from './neovim/screen';
+import Screen, { ScreenOptions } from './neovim/screen';
 import NeovimStore from './neovim/store';
 import {
     updateFontPx,
@@ -24,6 +24,7 @@ export default class Neovim extends EventEmitter {
     process: Process;
     screen: Screen;
     store: NeovimStore;
+    private readonly defaultScreenOptions: ScreenOptions;
 
     constructor(
         dom: DOM,
@@ -37,6 +38,7 @@ export default class Neovim extends EventEmitter {
         draw_delay: number,
         blink_cursor: boolean,
         window_title: string,
+        screenOptions: ScreenOptions = {},
     ) {
         super();
 
@@ -56,11 +58,13 @@ export default class Neovim extends EventEmitter {
         }
         this.store.dispatcher.dispatch(setTitle(window_title));
         this.process = new Process(this.store, command, argv);
+        this.defaultScreenOptions = screenOptions;
     }
 
-    attachCanvas(width: number, height: number, canvas: HTMLCanvasElement) {
+    attachCanvas(width: number, height: number, canvas: HTMLCanvasElement, options?: ScreenOptions) {
         this.store.dispatcher.dispatch(updateScreenSize(width, height));
-        this.screen = new Screen(this.store, canvas);
+        const screenOptions = options || this.defaultScreenOptions || {};
+        this.screen = new Screen(this.store, canvas, screenOptions);
         const { lines, cols } = this.store.size;
         this.process
             .attach(lines, cols)

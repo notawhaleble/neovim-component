@@ -9,6 +9,7 @@ export interface HighlightSet {
     special?: number;
     undercurl?: boolean;
     underline?: boolean;
+    strikethrough?: boolean;
 }
 
 export interface ModeInfoSet {
@@ -35,6 +36,25 @@ export interface Region {
     bottom: number;
 }
 
+export interface CellHighlight {
+    fg?: string;
+    bg?: string;
+    sp?: string;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    undercurl?: boolean;
+    strikethrough?: boolean;
+    reverse?: boolean;
+    blend?: number;
+}
+
+export interface GridCell {
+    text: string;
+    highlight: CellHighlight;
+    highlightId?: number;
+}
+
 export enum Kind {
     Bell,
     BusyStart,
@@ -57,6 +77,8 @@ export enum Kind {
     Mode,
     ModeInfo,
     PutText,
+    GridLine,
+    OptionSet,
     Resize,
     ScrollScreen,
     SetIcon,
@@ -80,8 +102,13 @@ export enum Kind {
 export interface ActionType {
     type: Kind;
     col?: number;
+    col_start?: number;
+    option?: string;
+    rows?: number;
+    value?: string | number | boolean | string[];
     color?: number;
     cols?: number;
+    cells?: GridCell[];
     delay?: number;
     disabled?: boolean;
     draw_width?: number;
@@ -178,6 +205,23 @@ export function updateSpecialColor(color: number) {
     return {
         type: Kind.UpdateSP,
         color,
+    };
+}
+
+export function gridLine(line: number, col: number, cells: GridCell[]) {
+    return {
+        type: Kind.GridLine,
+        line,
+        col,
+        cells,
+    };
+}
+
+export function optionSet(name: string, value: string | number | boolean | string[]) {
+    return {
+        type: Kind.OptionSet,
+        option: name,
+        value,
     };
 }
 
@@ -319,9 +363,10 @@ export function wheelScroll(event: WheelEvent) {
     };
 }
 
-export function scrollScreen(cols: number) {
+export function scrollScreen(rows: number, cols: number) {
     return {
         type: Kind.ScrollScreen,
+        rows,
         cols,
     };
 }

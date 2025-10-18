@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import NeovimStore from './store';
 import log from '../log';
 import { dragEnd } from './actions';
+import { CellSampler } from './renderer';
 
 function invertColor(image: ImageData) {
     const d = image.data;
@@ -68,7 +69,7 @@ export default class NeovimCursor {
     private readonly blink_timer: CursorBlinkTimer;
     private preedit_is_shown: boolean; // flag to hide cursor when preedit is shown
 
-    constructor(private readonly store: NeovimStore, private readonly screen_ctx: CanvasRenderingContext2D) {
+    constructor(private readonly store: NeovimStore, private readonly sampler: CellSampler) {
         this.delay_timer = null;
         this.blink_timer = new CursorBlinkTimer(this.store.cursor_blink_interval);
         this.element = this.store.dom.cursor as HTMLCanvasElement;
@@ -118,14 +119,27 @@ export default class NeovimCursor {
         this.store.on('mode', () => this.updateCursorBlinking(this.store.mode !== 'insert'));
         this.store.on('composition-started', () => this.compositionChanged(true));
         this.store.on('composition-ended', () => this.compositionChanged(false));
+        this.store.on('grid-line', (payload: { line: number; col: number; cells: { text: string }[] }) => {
+            const { line, col } = this.store.cursor;
+            if (payload.line !== line) {
+                return;
+            }
+            const start = payload.col;
+            const end = start + (payload.cells?.length || 0);
+            if (col >= start && col < end) {
+                this.redraw();
+            }
+        });
     }
 
     onFontSizeUpdated() {
         const f = this.store.font_attr;
         this.element.style.width = f.width + 'px';
         this.element.style.height = f.height + 'px';
-        this.element.width = f.draw_width;
-        this.element.height = f.draw_height;
+        const pixelWidth = Math.max(1, Math.ceil(f.draw_width));
+        const pixelHeight = Math.max(1, Math.ceil(f.draw_height));
+        this.element.width = pixelWidth;
+        this.element.height = pixelHeight;
         this.redraw();
     }
 
@@ -205,9 +219,11 @@ export default class NeovimCursor {
     private redrawImpl() {
         this.delay_timer = null;
         const { draw_width, draw_height } = this.store.font_attr;
+        const pixelWidth = Math.max(1, Math.ceil(draw_width));
+        const pixelHeight = Math.max(1, Math.ceil(draw_height));
         const x = this.store.cursor.col * draw_width;
         const y = this.store.cursor.line * draw_height;
-        const captured = this.screen_ctx.getImageData(x, y, draw_width, draw_height);
+        const captured = this.sampler.getImageData(x, y, pixelWidth, pixelHeight);
         this.ctx.putImageData(invertColor(captured), 0, 0);
     }
 

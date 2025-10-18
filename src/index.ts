@@ -49,6 +49,10 @@ class NeovimEditor extends Polymer.Element {
                 type: String,
                 value: 'Neovim',
             },
+            renderer: {
+                type: String,
+                value: 'canvas2d',
+            },
             onProcessAttached: Object,
             onQuit: Object,
             onError: Object,
@@ -67,11 +71,12 @@ class NeovimEditor extends Polymer.Element {
     cursorDrawDelay: number;
     noBlinkCursor: boolean;
     windowTitle: string;
+    renderer: 'canvas2d' | 'webgl';
     editor: Neovim;
     onProcessAttached: () => void;
     onQuit: () => void;
     onError: (err: Error) => void;
-    resizeHandler: NodeJS.Timer;
+    resizeHandler: NodeJS.Timeout;
     resizeListener: () => void;
 
     ready() {
@@ -88,6 +93,7 @@ class NeovimEditor extends Polymer.Element {
             this.cursorDrawDelay,
             !this.noBlinkCursor,
             this.windowTitle,
+            { renderer: this.renderer === 'webgl' ? 'webgl' : 'canvas2d' },
         );
         this.resizeHandler = null;
 

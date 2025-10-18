@@ -3,21 +3,45 @@ import * as A from './actions';
 import Cursor from './cursor';
 import Input from './input';
 import log from '../log';
+import { Canvas2DRenderer, ScreenRenderer, WebGLRenderer, FontMetrics } from './renderer';
+import { GridCell } from './actions';
+
+export interface ScreenOptions {
+    renderer?: 'canvas2d' | 'webgl';
+}
 
 export default class NeovimScreen {
-    ctx: CanvasRenderingContext2D;
     cursor: Cursor;
     input: Input;
+    ctx: CanvasRenderingContext2D | null;
 
-    constructor(private readonly store: NeovimStore, public canvas: HTMLCanvasElement) {
-        this.ctx = this.canvas.getContext('2d', { alpha: false });
+    private readonly renderer: ScreenRenderer;
+    private readonly measureCtx: CanvasRenderingContext2D;
+
+    constructor(
+        private readonly store: NeovimStore,
+        public canvas: HTMLCanvasElement,
+        options: ScreenOptions = {},
+    ) {
+        const mode = options.renderer === 'webgl' ? 'webgl' : 'canvas2d';
+        this.renderer = mode === 'webgl' ? new WebGLRenderer(canvas) : new Canvas2DRenderer(canvas);
+        this.ctx = this.renderer instanceof Canvas2DRenderer ? this.renderer.ctx : null;
+
+        const measureCanvas = document.createElement('canvas');
+        const measureCtx = measureCanvas.getContext('2d', { alpha: false });
+        if (!measureCtx) {
+            throw new Error('Failed to acquire measurement context');
+        }
+        this.measureCtx = measureCtx;
 
         this.store.on('put', this.drawText.bind(this));
         this.store.on('clear-all', this.clearAll.bind(this));
         this.store.on('clear-eol', this.clearEol.bind(this));
-        // Note: 'update-bg' clears all texts in screen.
         this.store.on('update-bg', this.clearAll.bind(this));
-        this.store.on('screen-scrolled', this.scroll.bind(this));
+        this.store.on('screen-scrolled', (delta: { rows: number; cols: number }) => this.scroll(delta));
+        this.store.on('grid-line', (event: { line: number; col: number; cells: GridCell[] }) =>
+            this.drawGridLine(event.line, event.col, event.cells),
+        );
         this.store.on('line-height-changed', () => this.changeFontSize(this.store.font_attr.specified_px));
 
         this.changeFontSize(this.store.font_attr.specified_px);
@@ -28,7 +52,7 @@ export default class NeovimScreen {
         canvas.addEventListener('mousemove', this.mouseMove.bind(this));
         canvas.addEventListener('wheel', this.wheel.bind(this));
 
-        this.cursor = new Cursor(this.store, this.ctx);
+        this.cursor = new Cursor(this.store, this.renderer.getSampler());
         this.input = new Input(this.store);
     }
 
@@ -68,28 +92,37 @@ export default class NeovimScreen {
 
     changeFontSize(specified_px: number) {
         const res = window.devicePixelRatio || 1;
-        const drawn_px = specified_px * res;
-        this.ctx.font = drawn_px + 'px ' + this.store.font_attr.face;
-        const font_width = this.ctx.measureText('m').width;
-        const font_height = Math.ceil(drawn_px * this.store.line_height);
+        const drawnPx = specified_px * res;
+        const face = this.store.font_attr.face;
+        this.measureCtx.font = drawnPx + 'px ' + face;
+        const fontWidth = this.measureCtx.measureText('m').width;
+        const fontHeight = Math.ceil(drawnPx * this.store.line_height);
+        const margin = Math.ceil((drawnPx * (this.store.line_height - 1.0)) / 2);
         this.store.dispatcher.dispatch(A.updateFontPx(specified_px));
-        this.store.dispatcher.dispatch(A.updateFontSize(font_width, font_height, font_width / res, font_height / res));
+        this.store.dispatcher.dispatch(A.updateFontSize(fontWidth, fontHeight, fontWidth / res, fontHeight / res));
+        const metrics: FontMetrics = {
+            drawWidth: fontWidth,
+            drawHeight: fontHeight,
+            fontPx: drawnPx,
+            face,
+            margin,
+            lineHeight: this.store.line_height,
+        };
+        this.renderer.setFontMetrics(metrics);
         const { width, height } = this.store.size;
         this.resizeWithPixels(width, height);
     }
 
-    changeLineHeight(new_value: number) {
-        this.store.dispatcher.dispatch(A.updateLineHeight(new_value));
+    changeLineHeight(newValue: number) {
+        this.store.dispatcher.dispatch(A.updateLineHeight(newValue));
     }
 
-    // Note:
-    //  cols_delta > 0 -> screen up
-    //  cols_delta < 0 -> screen down
-    scroll(cols_delta: number) {
-        if (cols_delta > 0) {
-            this.scrollUp(cols_delta);
-        } else if (cols_delta < 0) {
-            this.scrollDown(-cols_delta);
+    scroll(delta: { rows: number; cols: number }) {
+        const rowsDelta = delta?.rows || 0;
+        const colsDelta = delta?.cols ? -delta.cols : 0;
+        if (rowsDelta !== 0 || colsDelta !== 0) {
+            this.renderer.scroll(this.store.scroll_region, rowsDelta, colsDelta);
+            log.debug('Scroll delta', { rows: rowsDelta, cols: colsDelta }, this.store.scroll_region);
         }
     }
 
@@ -98,28 +131,24 @@ export default class NeovimScreen {
     }
 
     clearAll() {
-        this.ctx.fillStyle = this.store.bg_color;
-        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        this.renderer.clearAll(this.store.bg_color);
     }
 
     clearEol() {
         const { line, col } = this.store.cursor;
-        const font_width = this.store.font_attr.draw_width;
-        const clear_length = this.store.size.cols * font_width - col * font_width;
-        log.debug(`Clear until EOL: ${line}:${col} length=${clear_length}`);
-        this.drawBlock(line, col, 1, clear_length, this.store.bg_color);
+        const colsRemaining = Math.max(0, this.store.size.cols - col);
+        log.debug(`Clear until EOL: ${line}:${col} cells=${colsRemaining}`);
+        if (colsRemaining > 0) {
+            this.renderer.drawBlock({
+                line,
+                col,
+                height: 1,
+                width: colsRemaining,
+                color: this.store.bg_color,
+            });
+        }
     }
 
-    // Origin is at left-above.
-    //
-    //      O-------------> x
-    //      |
-    //      |
-    //      |
-    //      |
-    //      V
-    //      y
-    //
     convertPositionToLocation(line: number, col: number) {
         const { width, height } = this.store.font_attr;
         return {
@@ -127,6 +156,7 @@ export default class NeovimScreen {
             y: line * height,
         };
     }
+
     convertLocationToPosition(x: number, y: number) {
         const { width, height } = this.store.font_attr;
         return {
@@ -136,9 +166,9 @@ export default class NeovimScreen {
     }
 
     checkShouldResize() {
-        const p = this.canvas.parentElement;
-        const cw = p.clientWidth;
-        const ch = p.clientHeight;
+        const parent = this.canvas.parentElement;
+        const cw = parent.clientWidth;
+        const ch = parent.clientHeight;
         const w = this.canvas.width;
         const h = this.canvas.height;
         const res = window.devicePixelRatio || 1;
@@ -147,132 +177,31 @@ export default class NeovimScreen {
         }
     }
 
-    // Note:
-    // About 'chars' parameter includes characters to render as array of strings
-    // which should be rendered at the each cursor position.
-    // So we renders the strings with forwarding the start position incrementally.
-    // When chars[idx][0] is empty string, it means that 'no character to render,
-    // go ahead'.
-    private drawChars(x: number, y: number, chars: string[][], width: number) {
-        let includes_half_only = true;
-        for (const c of chars) {
-            if (!c[0]) {
-                includes_half_only = false;
-                break;
-            }
-        }
-        if (includes_half_only) {
-            // Note:
-            // If the text includes only half characters, we can render it at once.
-            const text = chars.map(c => c[0] || '').join('');
-            this.ctx.fillText(text, x, y);
-            return;
-        }
-
-        for (const char of chars) {
-            if (!char[0] || char[0] === ' ') {
-                x += width;
-                continue;
-            }
-            this.ctx.fillText(char.join(''), x, y);
-            x += width;
-        }
-    }
-
     private drawText(chars: string[][]) {
         const { line, col } = this.store.cursor;
-        const {
+        const { fg, bg, sp, bold, italic, underline, undercurl, strikethrough } = this.store.font_attr;
+        this.renderer.drawText({
+            line,
+            col,
+            chars,
             fg,
             bg,
-            sp,
-            draw_width,
-            draw_height,
-            face,
-            specified_px,
+            sp: sp || this.store.sp_color || fg,
             bold,
             italic,
             underline,
             undercurl,
-        } = this.store.font_attr;
-
-        // Draw background
-        this.drawBlock(line, col, 1, chars.length, bg);
-        const res = window.devicePixelRatio || 1;
-        const font_size = specified_px * res;
-
-        let attrs = '';
-        if (bold) {
-            attrs += 'bold ';
-        }
-        if (italic) {
-            attrs += 'italic ';
-        }
-        this.ctx.font = attrs + font_size + 'px ' + face;
-        this.ctx.textBaseline = 'top';
-        this.ctx.fillStyle = fg;
-        const margin = Math.ceil((font_size * (this.store.line_height - 1.0)) / 2);
-        const y = Math.floor(line * draw_height);
-        const x = col * draw_width;
-        this.drawChars(x, y + margin, chars, draw_width);
-        if (undercurl) {
-            this.ctx.strokeStyle = sp || this.store.sp_color || fg; // Note: Fallback for Neovim 0.1.4 or earlier.
-            this.ctx.lineWidth = 1 * res;
-            this.ctx.setLineDash([draw_width / 3, draw_width / 3]);
-            this.ctx.beginPath();
-            const curl_y = y + draw_height - margin;
-            this.ctx.moveTo(x, curl_y);
-            this.ctx.lineTo(x + draw_width * chars.length, curl_y);
-            this.ctx.stroke();
-        } else if (underline) {
-            this.ctx.strokeStyle = fg;
-            this.ctx.lineWidth = 1 * res;
-            this.ctx.setLineDash([]);
-            this.ctx.beginPath();
-            const underline_y = y + draw_height - margin;
-            this.ctx.moveTo(x, underline_y);
-            this.ctx.lineTo(x + draw_width * chars.length, underline_y);
-            this.ctx.stroke();
-        }
-        log.debug(`drawText(): (${x}, ${y})`, chars.length, this.store.cursor);
-    }
-
-    private drawBlock(line: number, col: number, height: number, width: number, color: string) {
+            strikethrough,
+        });
         const { draw_width, draw_height } = this.store.font_attr;
-        this.ctx.fillStyle = color;
-        // Note:
-        // Height doesn't need to be truncated (floor, ceil) but width needs.
-        // The reason is desribed in Note2 of changeFontSize().
-        this.ctx.fillRect(
-            Math.floor(col * draw_width),
-            line * draw_height,
-            Math.ceil(width * draw_width),
-            height * draw_height,
-        );
+        log.debug(`drawText(): (${col * draw_width}, ${line * draw_height})`, chars.length, this.store.cursor);
     }
 
-    private slideVertical(top: number, height: number, dst_top: number) {
-        const { left, right } = this.store.scroll_region;
-        const { draw_width, draw_height } = this.store.font_attr;
-        const x = left * draw_width;
-        const sy = top * draw_height;
-        const w = (right - left + 1) * draw_width;
-        const h = height * draw_height;
-        const dy = dst_top * draw_height;
-        this.ctx.drawImage(this.canvas, x, sy, w, h, x, dy, w, h);
-    }
-
-    private scrollUp(cols_up: number) {
-        const { top, bottom, left, right } = this.store.scroll_region;
-        this.slideVertical(top + cols_up, bottom - (top + cols_up) + 1, top);
-        this.drawBlock(bottom - cols_up + 1, left, cols_up, right - left + 1, this.store.bg_color);
-        log.debug('Scroll up: ' + cols_up, this.store.scroll_region);
-    }
-
-    private scrollDown(cols_down: number) {
-        const { top, bottom, left, right } = this.store.scroll_region;
-        this.slideVertical(top, bottom - (top + cols_down) + 1, top + cols_down);
-        this.drawBlock(top, left, cols_down, right - left + 1, this.store.bg_color);
-        log.debug('Scroll down: ' + cols_down, this.store.scroll_region);
+    private drawGridLine(line: number, col: number, cells: GridCell[]) {
+        if (!cells || cells.length === 0) {
+            return;
+        }
+        this.renderer.drawCells(line, col, cells);
     }
 
     private resizeImpl(lines: number, cols: number, width: number, height: number) {
@@ -285,6 +214,7 @@ export default class NeovimScreen {
             this.canvas.height = height;
             this.canvas.style.height = height / res + 'px';
         }
+        this.renderer.onResize(width, height, lines, cols);
         this.store.dispatcher.dispatch(A.updateScreenSize(width, height));
         this.store.dispatcher.dispatch(A.updateScreenBounds(lines, cols));
     }

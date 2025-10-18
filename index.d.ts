@@ -7,6 +7,10 @@ export declare type RPCValue = NvimClient.Buffer | NvimClient.Window | NvimClien
     [key: string]: any;
 };
 
+export interface DOM {
+    [key: string]: Element;
+}
+
 export interface HighlightSet {
     background?: number;
     bg?: string;
@@ -24,6 +28,22 @@ export interface Region {
     left: number;
     right: number;
     bottom: number;
+}
+export interface CellHighlight {
+    fg?: string;
+    bg?: string;
+    sp?: string;
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    undercurl?: boolean;
+    strikethrough?: boolean;
+    reverse?: boolean;
+    blend?: number;
+}
+export interface GridCell {
+    text: string;
+    highlight: CellHighlight;
 }
 export declare enum Kind {
     Bell = 0,
@@ -46,30 +66,36 @@ export declare enum Kind {
     Input = 17,
     Mode = 18,
     PutText = 19,
-    Resize = 20,
-    ScrollScreen = 21,
-    SetIcon = 22,
-    SetScrollRegion = 23,
-    SetTitle = 24,
-    StartBlinkCursor = 25,
-    StopBlinkCursor = 26,
-    UpdateBG = 27,
-    UpdateFG = 28,
-    UpdateSP = 29,
-    UpdateFontFace = 30,
-    updateLineHeight = 31,
-    UpdateFontPx = 32,
-    UpdateFontSize = 33,
-    UpdateScreenBounds = 34,
-    UpdateScreenSize = 35,
-    WheelScroll = 36,
-    FocusChanged = 37,
+    GridLine = 20,
+    Resize = 21,
+    ScrollScreen = 22,
+    SetIcon = 23,
+    SetScrollRegion = 24,
+    SetTitle = 25,
+    StartBlinkCursor = 26,
+    StopBlinkCursor = 27,
+    UpdateBG = 28,
+    UpdateFG = 29,
+    UpdateSP = 30,
+    UpdateFontFace = 31,
+    updateLineHeight = 32,
+    UpdateFontPx = 33,
+    UpdateFontSize = 34,
+    UpdateScreenBounds = 35,
+    UpdateScreenSize = 36,
+    OptionSet = 37,
+    WheelScroll = 38,
+    FocusChanged = 39,
 }
 export interface ActionType {
     type: Kind;
     col?: number;
     color?: number;
     cols?: number;
+    rows?: number;
+    cells?: GridCell[];
+    option?: string;
+    value?: string | number | boolean | string[];
     delay?: number;
     disabled?: boolean;
     draw_width?: number;
@@ -132,6 +158,17 @@ export declare function updateBackground(color: number): {
 export declare function updateSpecialColor(color: number): {
     type: Kind;
     color: number;
+};
+export declare function gridLine(line: number, col: number, cells: GridCell[]): {
+    type: Kind;
+    line: number;
+    col: number;
+    cells: GridCell[];
+};
+export declare function optionSet(option: string, value: string | number | boolean | string[]): {
+    type: Kind;
+    option: string;
+    value: string | number | boolean | string[];
 };
 export declare function changeMode(mode: string): {
     type: Kind;
@@ -206,8 +243,9 @@ export declare function wheelScroll(event: WheelEvent): {
     type: Kind;
     event: WheelEvent;
 };
-export declare function scrollScreen(cols: number): {
+export declare function scrollScreen(rows: number, cols: number): {
     type: Kind;
+    rows: number;
     cols: number;
 };
 export declare function setScrollRegion(region: Region): {
@@ -237,8 +275,11 @@ export declare function stopBlinkCursor(): {
     type: Kind;
 };
 
+export interface CellSampler {
+    getImageData(x: number, y: number, width: number, height: number): ImageData;
+}
 export class NeovimCursor {
-    constructor(store: NeovimStore, screen_ctx: CanvasRenderingContext2D);
+    constructor(store: NeovimStore, sampler: CellSampler);
     updateSize(): void;
     redraw(): void;
     onModeChanged(): void;
@@ -292,12 +333,15 @@ export class ScreenWheel {
     handleEvent(e: WheelEvent): string;
 }
 
+export interface ScreenOptions {
+    renderer?: 'canvas2d' | 'webgl';
+}
 export class NeovimScreen {
     canvas: HTMLCanvasElement;
-    ctx: CanvasRenderingContext2D;
+    ctx: CanvasRenderingContext2D | null;
     cursor: NeovimCursor;
     input: NeovimInput;
-    constructor(store: NeovimStore, canvas: HTMLCanvasElement);
+    constructor(store: NeovimStore, canvas: HTMLCanvasElement, options?: ScreenOptions);
     wheel(e: WheelEvent): void;
     mouseDown(e: MouseEvent): void;
     mouseUp(e: MouseEvent): void;
@@ -375,15 +419,20 @@ export class Neovim extends EventEmitter {
     screen: NeovimScreen;
     store: NeovimStore;
     constructor(
+        dom: DOM,
         command: string,
         argv: string[],
         font: string,
         font_size: number,
         line_height: number,
+        disable_alt_key: boolean,
+        disable_meta_key: boolean,
+        draw_delay: number,
         blink_cursor: boolean,
         window_title: string,
+        screenOptions?: ScreenOptions,
     );
-    attachCanvas(width: number, height: number, canvas: HTMLCanvasElement): void;
+    attachCanvas(width: number, height: number, canvas: HTMLCanvasElement, options?: ScreenOptions): void;
     quit(): void;
     getClient(): Nvim;
     focus(): void;
@@ -403,6 +452,7 @@ export class NeovimElement extends HTMLElement {
     windowTitle: string;
     nvimCmd: string;
     argv: string[];
+    renderer: 'canvas2d' | 'webgl';
     onProcessAttached: () => void;
     onQuit: () => void;
     onError: (err: Error) => void;
