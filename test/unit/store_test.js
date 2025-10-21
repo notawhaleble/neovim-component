@@ -26,6 +26,7 @@ describe('NeovimStore', () => {
                 italic: false,
                 underline: false,
                 undercurl: false,
+                strikethrough: false,
                 draw_width: 1,
                 draw_height: 1,
                 width: 1,
@@ -188,12 +189,12 @@ describe('NeovimStore', () => {
 
         it('accespts scroll screen action', () => {
             const s = new NeovimStore(dom);
-            var cols = 0;
+            var delta = null;
             s.on('screen-scrolled', c => {
-                cols = c;
+                delta = c;
             });
             s.dispatcher.dispatch(A.scrollScreen(42));
-            assert.equal(cols, 42);
+            assert.deepEqual(delta, {rows: 42, cols: 0});
         });
 
         it('handles sroll_region event', () => {

@@ -4,7 +4,7 @@ import log from '../log';
 import ScreenDrag from './screen-drag';
 import ScreenWheel from './screen-wheel';
 import { DOM } from '../neovim';
-import { Dispatcher } from 'flux';
+import Dispatcher from './dispatcher';
 
 // TODO:
 // Debug log should be implemented as the subscriber of store

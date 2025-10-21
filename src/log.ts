@@ -1,21 +1,20 @@
 import log = require('loglevel');
 
 function resolveNodeEnv() {
-    try {
-        const remote = global.require('@electron/remote');
-        if (remote && remote.process && remote.process.env && remote.process.env.NODE_ENV) {
-            return remote.process.env.NODE_ENV;
-        }
-    } catch (e) {
-        /* noop */
+    if (typeof process !== 'undefined' && process?.env?.NODE_ENV) {
+        return process.env.NODE_ENV;
     }
     try {
         const electron = global.require('electron');
-        if (electron?.remote?.process?.env?.NODE_ENV) {
-            return electron.remote.process.env.NODE_ENV;
-        }
         if (electron?.process?.env?.NODE_ENV) {
             return electron.process.env.NODE_ENV;
+        }
+        const sendSync = electron?.ipcRenderer?.sendSync?.bind(electron.ipcRenderer);
+        if (sendSync) {
+            const env = sendSync('neovim:get-node-env');
+            if (typeof env === 'string' && env.length > 0) {
+                return env;
+            }
         }
     } catch (e) {
         /* noop */

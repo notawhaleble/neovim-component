@@ -9,6 +9,7 @@
     "noUnusedParameters": true,
     "noEmitOnError": true,
     "outDir": "build",
+    "rootDir": ".",
     "target": "es2015",
     "sourceMap": true
   },

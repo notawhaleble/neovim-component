@@ -24,19 +24,7 @@
   </body>
   <script>
     'use strict';
-    const shell = require('electron').shell;
-    const resolveRemote = () => {
-      try {
-        return require('@electron/remote');
-      } catch (err) {
-        try {
-          return require('electron').remote;
-        } catch (e) {
-          return null;
-        }
-      }
-    };
-    const remote = resolveRemote();
+    const { shell, ipcRenderer } = require('electron');
 
     function setupEditor() {
       const neovim_element = document.getElementById('neovim');
@@ -47,7 +35,7 @@
       const editor = neovim_element.editor;
       editor.on('error', function(err){ alert(err.message); });
       editor.on('process-attached', function() {
-        const argvSource = remote?.process?.argv || process.argv;
+        const argvSource = process.argv;
         if (argvSource && argvSource.length > 2) {
           // It is better to use 'argv' property of <neovim-editor>.
           editor.setArgv(argvSource.slice(2));
@@ -64,9 +52,7 @@
         input?.focus?.();
       });
       editor.on('quit', () => {
-        if (remote?.app?.quit) {
-          remote.app.quit();
-        }
+        ipcRenderer.invoke('neovim:quit-app').catch(() => { /* noop */ });
       });
       editor.store.on('beep', () => shell.beep());
       editor.store.on('title-changed', () => {
@@ -77,11 +63,8 @@
         if (icon === '') {
           return;
         }
-        if (process.platform === 'darwin' && remote?.getCurrentWindow) {
-          const win = remote.getCurrentWindow();
-          if (win?.setRepresentedFilename) {
-            win.setRepresentedFilename(icon);
-          }
+        if (process.platform === 'darwin') {
+          ipcRenderer.invoke('neovim:set-represented-filename', icon).catch(() => { /* noop */ });
         }
       });
       neovim_element.addEventListener('dragover', e => e.preventDefault());

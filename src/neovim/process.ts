@@ -628,7 +628,9 @@ export default class NeovimProcess {
         this.resetHighlightCache(this.buildDefaultHighlight(), true);
         debugLog('default_colors_set', { fg: rgbFg, bg: rgbBg, sp: rgbSp });
         if (this.extLineGridEnabled && this.client) {
-            this.requestNvim(this.client, 'nvim_command', ['mode']).catch(() => undefined);
+            this.requestNvim(this.client, 'nvim_command', ['mode']).catch(() => {
+                /* noop: mode request is best-effort */
+            });
             this.requestNvim(this.client, 'nvim_command', ['redraw!']).catch((error: Error) => {
                 debugLog('redraw_request_failed', { message: error?.message });
             });
@@ -819,12 +821,13 @@ export default class NeovimProcess {
         if (typeof id !== 'number' || !attrs) {
             return;
         }
-        const infoCopy = info ? { ...info } : undefined;
+        const infoCopy = this.cloneHighlightInfo(info);
+        const isCompositeInfo = this.isCompositeHighlightInfo(infoCopy);
         this.storedHighlightDefinitions.set(id, {
             attrs: { ...attrs },
             info: infoCopy,
         });
-        debugLog('hl_attr_define_store', { id, attrs, info });
+        debugLog('hl_attr_define_store', { id, attrs, info: infoCopy });
         const linkResolved = this.applyHighlightDefinition(id, attrs, info, true);
         if (infoCopy) {
             const hiName = (infoCopy['hi_name'] as string) || '';
@@ -836,13 +839,23 @@ export default class NeovimProcess {
                 attrs['special'] !== undefined;
             if ((hiName === 'Normal' || uiName === 'Normal') && id !== 0 && hasExplicitColor) {
                 const normalHighlight = this.cloneHighlight(this.highlights.get(id));
-                if (normalHighlight && normalHighlight.reverse !== true) {
+                if (normalHighlight && normalHighlight.reverse !== true && !isCompositeInfo) {
                     this.updateDefaultHighlight(normalHighlight, false, infoCopy);
                     debugLog('hl_attr_define_normal_default', { sourceId: id, attrs, info: infoCopy });
                 } else {
+                    let reason = 'missing';
+                    if (normalHighlight) {
+                        if (normalHighlight.reverse === true) {
+                            reason = 'reverse';
+                        } else if (isCompositeInfo) {
+                            reason = 'composite';
+                        } else {
+                            reason = 'unknown';
+                        }
+                    }
                     debugLog('hl_attr_define_normal_default_skip', {
                         sourceId: id,
-                        reason: normalHighlight ? 'reverse' : 'missing',
+                        reason,
                         attrs,
                         info: infoCopy,
                     });
@@ -860,7 +873,7 @@ export default class NeovimProcess {
         if (linkResolved) {
             this.resolvePendingHighlightDefinitions();
         }
-        debugLog('hl_attr_define', { id, highlight: this.highlights.get(id), info });
+        debugLog('hl_attr_define', { id, highlight: this.highlights.get(id), info: infoCopy });
         this.scheduleHighlightRefresh(id);
     }
 
@@ -1297,21 +1310,63 @@ export default class NeovimProcess {
             return undefined;
         }
         if (this.isPlainObject(raw)) {
-            return raw as Record<string, RPCValue>;
+            return { ...(raw as Record<string, RPCValue>) };
         }
         if (Array.isArray(raw)) {
-            for (const entry of raw) {
-                if (this.isPlainObject(entry) && entry['link']) {
-                    return entry as Record<string, RPCValue>;
-                }
-            }
+            const plainEntries: Record<string, RPCValue>[] = [];
             for (const entry of raw) {
                 if (this.isPlainObject(entry)) {
-                    return entry as Record<string, RPCValue>;
+                    plainEntries.push(entry as Record<string, RPCValue>);
                 }
             }
+            if (plainEntries.length === 0) {
+                return undefined;
+            }
+            const linkEntry = plainEntries.find(entry => entry['link']);
+            const primary = linkEntry || plainEntries[0];
+            const info: Record<string, RPCValue> = { ...primary };
+            if (plainEntries.length > 1) {
+                info['__sources'] = plainEntries.map(entry => ({ ...entry }));
+            }
+            return info;
         }
         return undefined;
+    }
+
+    private cloneHighlightInfo(info?: Record<string, RPCValue>): Record<string, RPCValue> | undefined {
+        if (!info) {
+            return undefined;
+        }
+        const clone: Record<string, RPCValue> = {};
+        for (const key of Object.keys(info)) {
+            const value = info[key];
+            if (key === '__sources' && Array.isArray(value)) {
+                clone[key] = (value as RPCValue[]).map(entry => {
+                    if (this.isPlainObject(entry)) {
+                        return { ...(entry as Record<string, RPCValue>) };
+                    }
+                    if (Array.isArray(entry)) {
+                        return (entry as RPCValue[]).slice();
+                    }
+                    return entry;
+                });
+            } else if (this.isPlainObject(value)) {
+                clone[key] = { ...(value as Record<string, RPCValue>) };
+            } else if (Array.isArray(value)) {
+                clone[key] = (value as RPCValue[]).slice();
+            } else {
+                clone[key] = value;
+            }
+        }
+        return clone;
+    }
+
+    private isCompositeHighlightInfo(info?: Record<string, RPCValue>): boolean {
+        if (!info) {
+            return false;
+        }
+        const sources = info['__sources'] as RPCValue[] | undefined;
+        return Array.isArray(sources) && sources.length > 1;
     }
 
     private isPlainObject(value: RPCValue): value is Record<string, RPCValue> {

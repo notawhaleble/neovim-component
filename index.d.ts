@@ -1,6 +1,5 @@
 import { EventEmitter } from 'events';
 import { Nvim } from 'promised-neovim-client';
-import { Dispatcher } from 'flux';
 import cp = require('child_process');
 import NvimClient = require('promised-neovim-client');
 export declare type RPCValue = NvimClient.Buffer | NvimClient.Window | NvimClient.Tabpage | number | boolean | string | any[] | {
@@ -9,6 +8,12 @@ export declare type RPCValue = NvimClient.Buffer | NvimClient.Window | NvimClien
 
 export interface DOM {
     [key: string]: Element;
+}
+
+export declare class Dispatcher<T> {
+    register(callback: (payload: T) => void): string;
+    unregister(id: string): void;
+    dispatch(payload: T): void;
 }
 
 export interface HighlightSet {
