@@ -55,6 +55,9 @@ function parseCssColor(color: string): [number, number, number, number] {
     if (!color) {
         return [0, 0, 0, 1];
     }
+    if (color.toLowerCase() === 'transparent') {
+        return [0, 0, 0, 0];
+    }
     if (color[0] === '#') {
         const hex = color.slice(1);
         if (hex.length === 3) {
@@ -63,11 +66,25 @@ function parseCssColor(color: string): [number, number, number, number] {
             const b = parseInt(hex[2] + hex[2], 16);
             return [r / 255, g / 255, b / 255, 1];
         }
+        if (hex.length === 4) {
+            const r = parseInt(hex[0] + hex[0], 16);
+            const g = parseInt(hex[1] + hex[1], 16);
+            const b = parseInt(hex[2] + hex[2], 16);
+            const a = parseInt(hex[3] + hex[3], 16);
+            return [r / 255, g / 255, b / 255, a / 255];
+        }
         if (hex.length === 6) {
             const r = parseInt(hex.slice(0, 2), 16);
             const g = parseInt(hex.slice(2, 4), 16);
             const b = parseInt(hex.slice(4, 6), 16);
             return [r / 255, g / 255, b / 255, 1];
+        }
+        if (hex.length === 8) {
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            const a = parseInt(hex.slice(6, 8), 16);
+            return [r / 255, g / 255, b / 255, a / 255];
         }
     }
     const rgb = color.match(/^rgba?\(([^)]+)\)$/i);
@@ -100,7 +117,7 @@ export class Canvas2DRenderer implements ScreenRenderer {
     };
 
     constructor(public readonly canvas: HTMLCanvasElement) {
-        const ctx = canvas.getContext('2d', { alpha: false });
+        const ctx = canvas.getContext('2d', { alpha: true });
         if (!ctx) {
             throw new Error('Failed to acquire 2D canvas context');
         }
@@ -130,29 +147,31 @@ export class Canvas2DRenderer implements ScreenRenderer {
 
     clearAll(color: string) {
         this.backgroundColor = color;
-        this.ctx.fillStyle = color;
-        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        const [, , , alpha] = parseCssColor(color || '');
+        if (alpha > 0) {
+            this.ctx.fillStyle = color;
+            this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        }
     }
 
     drawBlock({ line, col, width, height, color }: DrawBlockParams) {
-        this.ctx.fillStyle = color;
-        this.ctx.fillRect(
-            Math.floor(col * this.metrics.drawWidth),
-            line * this.metrics.drawHeight,
-            Math.ceil(width * this.metrics.drawWidth),
-            height * this.metrics.drawHeight,
-        );
+        const x = col * this.metrics.drawWidth;
+        const y = line * this.metrics.drawHeight;
+        const w = width * this.metrics.drawWidth;
+        const h = height * this.metrics.drawHeight;
+        this.paintBackgroundRect(x, y, w, h, color);
     }
 
     drawText(params: DrawTextParams) {
         const { line, col, chars, fg, bg, sp, bold, italic, underline, undercurl, strikethrough } = params;
-        this.drawBlock({
-            line,
-            col,
-            width: chars.length,
-            height: 1,
-            color: bg,
-        });
+        this.paintBackgroundRect(
+            col * this.metrics.drawWidth,
+            line * this.metrics.drawHeight,
+            chars.length * this.metrics.drawWidth,
+            this.metrics.drawHeight,
+            bg,
+        );
         const res = window.devicePixelRatio || 1;
         let fontDirectives = '';
         if (bold) {
@@ -210,8 +229,7 @@ export class Canvas2DRenderer implements ScreenRenderer {
             const x = targetCol * drawWidth;
             const y = line * drawHeight;
             const bg = highlight.bg || this.backgroundColor;
-            this.ctx.fillStyle = bg;
-            this.ctx.fillRect(Math.floor(x), y, Math.ceil(drawWidth), drawHeight);
+            this.paintBackgroundRect(x, y, drawWidth, drawHeight, bg);
 
             const text = cell.text || ' ';
             if (text.trim() !== '') {
@@ -313,6 +331,24 @@ export class Canvas2DRenderer implements ScreenRenderer {
 
     onResize() {
         // 2D renderer relies on canvas width/height adjustments performed by the caller.
+    }
+
+    private paintBackgroundRect(x: number, y: number, width: number, height: number, color: string) {
+        const rectX = Math.floor(x);
+        const rectY = Math.floor(y);
+        const rectW = Math.ceil(width);
+        const rectH = Math.ceil(height);
+        if (rectW <= 0 || rectH <= 0) {
+            return;
+        }
+        const effectiveColor = color ? color : this.backgroundColor;
+        const [, , , alpha] = parseCssColor(effectiveColor || '');
+        this.ctx.clearRect(rectX, rectY, rectW, rectH);
+        if (alpha <= 0) {
+            return;
+        }
+        this.ctx.fillStyle = effectiveColor;
+        this.ctx.fillRect(rectX, rectY, rectW, rectH);
     }
 
     private drawChars(x: number, y: number, chars: string[][], width: number) {
@@ -477,7 +513,7 @@ class GlyphAtlas {
 }
 
 export class WebGLRenderer implements ScreenRenderer {
-    private readonly gl: WebGLRenderingContext;
+    private gl: WebGLRenderingContext;
     private metrics: FontMetrics = {
         drawWidth: 1,
         drawHeight: 1,
@@ -492,33 +528,60 @@ export class WebGLRenderer implements ScreenRenderer {
     private defaultBgColor = '#000000';
     private defaultBgVec: [number, number, number, number] = [0, 0, 0, 1];
     private atlas: GlyphAtlas;
-    private readonly solidProgram: SolidProgram;
-    private readonly textProgram: TextProgram;
+    private solidProgram: SolidProgram;
+    private textProgram: TextProgram;
     private needsRender = true;
     private rafToken: number = null;
     private dirtyAll = true;
     private readonly dirtyRows = new Map<number, { start: number; end: number }>();
     private pendingRender = false;
+    private contextLost = false;
+    private readonly contextOptions: WebGLContextAttributes;
+    private readonly onContextLost = (event: Event) => {
+        event.preventDefault();
+        this.contextLost = true;
+        this.cancelPendingFrame();
+    };
+    private readonly onContextRestored = () => {
+        this.gl = this.acquireContext();
+        this.initializeGLResources();
+        this.contextLost = false;
+        this.dirtyAll = true;
+        this.dirtyRows.clear();
+        this.requestRender();
+    };
 
     constructor(public readonly canvas: HTMLCanvasElement) {
-        const options: WebGLContextAttributes = {
-            alpha: false,
+        this.contextOptions = {
+            alpha: true,
             preserveDrawingBuffer: true,
             antialias: false,
             premultipliedAlpha: false,
         };
+        this.gl = this.acquireContext();
+        this.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
+        this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
+        this.initializeGLResources();
+    }
+
+    private acquireContext(): WebGLRenderingContext {
         const gl =
-            (canvas.getContext('webgl2', options) as WebGLRenderingContext) ||
-            (canvas.getContext('webgl', options) as WebGLRenderingContext);
+            (this.canvas.getContext('webgl2', this.contextOptions) as WebGLRenderingContext) ||
+            (this.canvas.getContext('webgl', this.contextOptions) as WebGLRenderingContext);
         if (!gl) {
             throw new Error('Failed to acquire WebGL context');
         }
-        this.gl = gl;
+        return gl;
+    }
+
+    private initializeGLResources() {
+        const gl = this.gl;
         this.solidProgram = this.createSolidProgram();
         this.textProgram = this.createTextProgram();
         this.atlas = new GlyphAtlas(gl, this.metrics);
-        this.gl.enable(this.gl.BLEND);
-        this.gl.blendFunc(this.gl.SRC_ALPHA, this.gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     }
 
     getSampler(): CellSampler {
@@ -529,7 +592,9 @@ export class WebGLRenderer implements ScreenRenderer {
 
     setFontMetrics(metrics: FontMetrics) {
         this.metrics = metrics;
-        this.atlas = new GlyphAtlas(this.gl, metrics);
+        if (!this.contextLost) {
+            this.atlas = new GlyphAtlas(this.gl, metrics);
+        }
         this.dirtyAll = true;
         this.dirtyRows.clear();
         this.requestRender();
@@ -648,7 +713,9 @@ export class WebGLRenderer implements ScreenRenderer {
     }
 
     onResize(width: number, height: number, lines: number, cols: number) {
-        this.gl.viewport(0, 0, width, height);
+        if (!this.contextLost) {
+            this.gl.viewport(0, 0, width, height);
+        }
         this.lines = lines;
         this.cols = cols;
         this.cells = new Array(lines * cols);
@@ -660,8 +727,19 @@ export class WebGLRenderer implements ScreenRenderer {
         this.requestRender();
     }
 
+    private cancelPendingFrame() {
+        if (this.rafToken !== null) {
+            window.cancelAnimationFrame(this.rafToken);
+            this.rafToken = null;
+        }
+        this.pendingRender = false;
+    }
+
     private requestRender() {
         this.needsRender = true;
+        if (this.contextLost) {
+            return;
+        }
         if (this.rafToken !== null) {
             return;
         }
@@ -669,6 +747,10 @@ export class WebGLRenderer implements ScreenRenderer {
             this.pendingRender = true;
             queueMicrotask(() => {
                 if (!this.needsRender) {
+                    this.pendingRender = false;
+                    return;
+                }
+                if (this.contextLost) {
                     this.pendingRender = false;
                     return;
                 }
@@ -683,6 +765,9 @@ export class WebGLRenderer implements ScreenRenderer {
 
     private renderFrame() {
         if (!this.needsRender || !this.metrics || this.lines === 0 || this.cols === 0) {
+            return;
+        }
+        if (this.contextLost || !this.gl || !this.solidProgram || !this.textProgram || !this.atlas) {
             return;
         }
         if (!this.dirtyAll && this.dirtyRows.size === 0) {
@@ -799,6 +884,11 @@ export class WebGLRenderer implements ScreenRenderer {
 
     private captureRegion(x: number, y: number, width: number, height: number): ImageData {
         this.renderFrame();
+        if (this.contextLost || !this.gl) {
+            const w = Math.max(1, Math.ceil(width));
+            const h = Math.max(1, Math.ceil(height));
+            return new ImageData(w, h);
+        }
         const gl = this.gl;
         const sx = clamp(Math.round(x), 0, this.canvas.width - 1);
         const sy = clamp(Math.round(y), 0, this.canvas.height - 1);
